@@ -38,6 +38,11 @@ def classify(entry):
     for name, technique, pattern in RULES:
         if re.search(pattern, text, re.IGNORECASE):
             return name, technique
+    # Fallbacks, so that a real attack in the same request keeps its category.
+    if not re.fullmatch(r"[A-Z-]+", entry.get("method", "")):
+        return "Non-HTTP probe", "T1595"  # TLS, RDP or other bytes sent to port 80
+    if re.match(r"(/api)?/(mcp|sse)([/?]|$)", entry["path"], re.IGNORECASE):
+        return "MCP server probe", "T1595.003"
     return "Other scan", "T1595"
 
 
