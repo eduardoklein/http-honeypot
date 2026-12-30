@@ -71,6 +71,22 @@ class HoneypotTest(unittest.TestCase):
         self.assertIn("Used the bait password (T1078)", text)
         self.assertIn("sent the bait password: 1 (127.0.0.0/24)", text)
 
+    def test_live_report_excludes_owner_and_lists_newest(self):
+        entry = {"method": "GET", "headers": {}, "body": "hidden-body"}
+        lines = [
+            json.dumps(entry | {"time": f"2026-01-0{day}T00:00:00+00:00", "ip": ip, "path": path})
+            for day, ip, path in [
+                (3, "198.51.100.7", "/new"), (1, "198.51.100.7", "/old"),
+                (2, "198.51.100.7", "/mid|x"), (4, "203.0.113.5", "/mine"),
+            ]
+        ]
+        text = report.build(lines, exclude={"203.0.113.5"}, recent=2)
+        latest = text.split("## Latest requests")[1].split("## ")[0]
+        self.assertLess(latest.index("/new"), latest.index("/mid?x"))
+        for absent in ("/old", "/mine", "198.51.100.7", "hidden-body"):
+            self.assertNotIn(absent, latest)
+        self.assertNotIn("/mine", text)
+
     def test_ipv6_is_masked(self):
         self.assertEqual(report.mask_ip("2001:db8:1:2::3"), "2001:db8:1::/48")
 

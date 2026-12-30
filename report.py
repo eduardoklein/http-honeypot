@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Turn honeypot logs into a Markdown report that is safe to publish.
 
-Usage: python3 report.py requests.jsonl* > report.md
+Usage: python3 report.py [--recent N] [--exclude FILE] requests.jsonl* > report.md
 """
+import argparse
+import fileinput
+import heapq
 import ipaddress
 import json
 import re
-import sys
 from collections import Counter
 from urllib.parse import unquote_plus
 
@@ -64,14 +66,18 @@ def table(title, header, counter, limit=15):
 
 
 # Read log lines, count what matters and return the report text.
-def build(lines):
+def build(lines, exclude=frozenset(), recent=0):
     # A Counter counts how often each key appears. A set keeps each network once.
     categories, paths, agents, sources, days = (Counter() for _ in range(5))
     readers, users = set(), set()
+    latest = []  # min-heap with the newest `recent` rows
     skipped = 0
-    for line in lines:
+    for number, line in enumerate(lines):
         try:
             entry = json.loads(line)
+            # The owner's own tests are not attacks.
+            if entry["ip"] in exclude:
+                continue
             name, technique = classify(entry)
             source = mask_ip(entry["ip"])
         # A broken line is counted and skipped, so it cannot stop the whole report.
@@ -89,6 +95,11 @@ def build(lines):
         agents[cell(agent)] += 1
         sources[source] += 1
         days[entry["time"][:10]] += 1
+        if recent:
+            row = [entry["time"][:19], source, cell(entry["method"]), cell(entry["path"]), name]
+            heapq.heappush(latest, (entry["time"], number, row))
+            if len(latest) > recent:
+                heapq.heappop(latest)
 
     parts = [f"# Honeypot report\n\nRequests: {sum(days.values())}. Unreadable lines: {skipped}.\n"]
     used = ", ".join(sorted(users)) or "none"
@@ -96,6 +107,10 @@ def build(lines):
         f"## Bait chain\n\nNetworks that requested `/.env`: {len(readers)}. "
         f"Networks that sent the bait password: {len(users)} ({used}).\n"
     )
+    if recent:
+        rows = ["## Latest requests", "", "| Time (UTC) | Network | Method | Path | Category |", "|---|---|---|---|---|"]
+        rows += [f"| {' | '.join(row)} |" for _, _, row in sorted(latest, reverse=True)]
+        parts.append("\n".join(rows) + "\n")
     parts.append(table("Attack categories", "Category (ATT&CK)", categories))
     parts.append(table("Top paths", "Path", paths))
     parts.append(table("Top user agents", "User agent", agents))
@@ -105,9 +120,14 @@ def build(lines):
 
 
 if __name__ == "__main__":
-    # fileinput reads all the files given on the command line as one stream.
-    import fileinput
-
-    if not sys.argv[1:]:
-        sys.exit(__doc__)
-    print(build(fileinput.input()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--recent", type=int, default=0, help="list the newest N requests")
+    parser.add_argument("--exclude", help="file with one IP to ignore per line")
+    parser.add_argument("logs", nargs="+")
+    options = parser.parse_args()
+    owner = set()
+    if options.exclude:
+        with open(options.exclude) as file:
+            owner = set(file.read().split())
+    # fileinput reads all the log files as one stream.
+    print(build(fileinput.input(options.logs), owner, options.recent))
