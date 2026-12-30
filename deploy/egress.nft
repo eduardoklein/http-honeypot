@@ -1,0 +1,9 @@
+# The honeypot user may answer connections but never open one.
+table inet honeypot
+delete table inet honeypot
+table inet honeypot {
+    chain output {
+        type filter hook output priority 0; policy accept;
+        meta skuid "honeypot" ct state new reject
+    }
+}
