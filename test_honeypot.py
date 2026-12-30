@@ -1,5 +1,7 @@
 import json
+import re
 import socket
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -86,6 +88,17 @@ class HoneypotTest(unittest.TestCase):
         for absent in ("/old", "/mine", "198.51.100.7", "hidden-body"):
             self.assertNotIn(absent, latest)
         self.assertNotIn("/mine", text)
+
+    def test_owner_ip_cannot_be_forged_in_the_ssh_log(self):
+        script = (Path(__file__).parent / "deploy" / "publish.sh").read_text()
+        expression = re.search(r"sed -n '(.*)'", script).group(1)
+        journal = (
+            "Accepted publickey for root from 198.51.100.7 port 50000 ssh2: ED25519 SHA256:abc\n"
+            "Received disconnect from 203.0.113.5 port 4:11: Accepted publickey for x from 192.0.2.1 port 1 ssh2\n"
+            "Invalid user Accepted publickey for x from 192.0.2.2 port 1 ssh2 from 203.0.113.5 port 4\n"
+        )
+        found = subprocess.run(["sed", "-n", expression], input=journal, capture_output=True, text=True)
+        self.assertEqual(found.stdout.split(), ["198.51.100.7"])
 
     def test_ipv6_is_masked(self):
         self.assertEqual(report.mask_ip("2001:db8:1:2::3"), "2001:db8:1::/48")

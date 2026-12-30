@@ -7,7 +7,8 @@ repo=$state/repo
 export GIT_SSH_COMMAND="ssh -i $state/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$state/known_hosts -o StrictHostKeyChecking=yes"
 
 # Whoever logs in over SSH with a key is the owner: leave their tests out.
-journalctl -u ssh --no-pager | sed -n 's/.*Accepted publickey for .* from \([0-9a-f.:]*\) port.*/\1/p' \
+# Anchored at the start: anyone can put this text later in a line of the SSH log.
+journalctl -u ssh -o cat --no-pager | sed -n 's/^Accepted publickey for [^ ]* from \([0-9a-f.:]*\) port [0-9]* ssh2.*/\1/p' \
     | cat - "$state/owner-ips" 2>/dev/null | sort -u > "$state/owner-ips.new"
 mv "$state/owner-ips.new" "$state/owner-ips"
 
