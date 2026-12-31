@@ -30,6 +30,15 @@ RULES = [
 ]
 
 
+# Paths that identify one product or API. A scanner asks for them to learn what runs here.
+PRODUCT_PATHS = (
+    r"/(boaform|cgi-bin|geoserver|developmentserver|webui|sdk|graphql|actuator|owa|ews|autodiscover|v1|version|v2/_catalog|hnap1)\b"
+    r"|/(\+cscoe\+|@vite|api/v\d|bin/screenconnect|manage/account|client/login|login)"
+)
+# Scanners that name themselves in the User-Agent (nmap asks for a "nice ports" path).
+SCANNER_AGENTS = r"zgrab|palo alto|censys|infrawatch|visionheight|genomecrawler|odin|nmap|masscan|scanner|/scan\b"
+HOME_PATHS = ("/", "/index.htm", "/index.html", "/favicon.ico", "/robots.txt")
+
 # Return (category, technique) for one log entry.
 def classify(entry):
     text = " ".join([entry["path"], entry["body"], *entry["headers"].values()])
@@ -39,10 +48,26 @@ def classify(entry):
         if re.search(pattern, text, re.IGNORECASE):
             return name, technique
     # Fallbacks, so that a real attack in the same request keeps its category.
-    if not re.fullmatch(r"[A-Z-]+", entry.get("method", "")):
-        return "Non-HTTP probe", "T1595"  # TLS, RDP or other bytes sent to port 80
-    if re.match(r"(/api)?/(mcp|sse)([/?]|$)", entry["path"], re.IGNORECASE):
+    path = entry["path"]
+    method = entry.get("method", "")
+    if not re.fullmatch(r"[A-Z-]+", method):
+        # The bytes are not HTTP. The "path" holds the first line that arrived.
+        if path.startswith("\x16\x03"):
+            return "TLS on the HTTP port", "T1595"
+        if path.startswith("\x03\x00"):
+            return "RDP probe", "T1595"
+        return "Other protocol probe", "T1595"
+    if method == "CONNECT" or path.lower().startswith(("http://", "https://")):
+        return "Open proxy check", "T1090"
+    if re.match(r"(/api)?/(mcp|sse)([/?]|$)", path, re.IGNORECASE):
         return "MCP server probe", "T1595.003"
+    if re.match(PRODUCT_PATHS, path, re.IGNORECASE):
+        return "Product fingerprinting", "T1595.002"
+    agent = next((v for k, v in entry["headers"].items() if k.lower() == "user-agent"), "")
+    if re.search(SCANNER_AGENTS, agent, re.IGNORECASE) or path.startswith("/nice%20ports"):
+        return "Self-identified scanner", "T1595"
+    if path.split("?")[0] in HOME_PATHS:
+        return "Home page visit", "T1595"
     return "Other scan", "T1595"
 
 

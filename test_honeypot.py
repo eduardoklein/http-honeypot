@@ -100,15 +100,24 @@ class HoneypotTest(unittest.TestCase):
         found = subprocess.run(["sed", "-n", expression], input=journal, capture_output=True, text=True)
         self.assertEqual(found.stdout.split(), ["198.51.100.7"])
 
-    def test_mcp_and_non_http_categories(self):
-        def category(method, path, body=""):
-            return report.classify({"method": method, "path": path, "body": body, "headers": {}})[0]
+    def test_fallback_categories(self):
+        def category(method, path, body="", agent="Mozilla/5.0"):
+            headers = {"User-Agent": agent}
+            return report.classify({"method": method, "path": path, "body": body, "headers": headers})[0]
 
-        for path in ("/mcp", "/mcp/", "/sse?x=1", "/api/mcp"):
-            self.assertEqual(category("POST", path), "MCP server probe")
-        self.assertEqual(category("GET", "/mcpx"), "Other scan")
-        self.assertEqual(category("", "\x16\x03\x01"), "Non-HTTP probe")
-        self.assertEqual(category("POST", "/mcp", "${jndi:x}"), "Log4Shell")
+        for expected, request in [
+            ("MCP server probe", ("POST", "/api/mcp")),
+            ("TLS on the HTTP port", ("", "\x16\x03\x01")),
+            ("RDP probe", ("", "\x03\x00\x00+ Cookie: mstshash=x")),
+            ("Other protocol probe", ("", "OPTIONS sip:nm SIP/2.0")),
+            ("Open proxy check", ("CONNECT", "icanhazip.com:443")),
+            ("Product fingerprinting", ("GET", "/geoserver/web/")),
+            ("Self-identified scanner", ("GET", "/", "", "Mozilla/5.0 zgrab/0.x")),
+            ("Home page visit", ("GET", "/?a=1")),
+            ("Other scan", ("GET", "/mcpx")),
+            ("Log4Shell", ("POST", "/mcp", "${jndi:x}")),
+        ]:
+            self.assertEqual(category(*request), expected, request)
 
     def test_ipv6_is_masked(self):
         self.assertEqual(report.mask_ip("2001:db8:1:2::3"), "2001:db8:1::/48")
